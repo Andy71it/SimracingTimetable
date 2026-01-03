@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <title>Leaderboard Simracing</title>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <style>
+        body { font-family: sans-serif; max-width: 500px; margin: 20px auto; background: #121212; color: white; }
+        form { display: flex; flex-direction: column; gap: 10px; background: #1e1e1e; padding: 20px; border-radius: 8px; }
+        select, input, button { padding: 10px; border-radius: 4px; border: none; }
+        button { background: #3ecf8e; color: white; font-weight: bold; cursor: pointer; }
+    </style>
+</head>
+<body>
+    <h2>Inserisci Tempo sul Giro</h2>
+    <form id="lapForm">
+        <label>Pilota:</label>
+        <select id="select_piloti"></select>
+        
+        <label>Gioco:</label>
+        <select id="select_gioco"></select>
+
+        <label>Pista:</label>
+        <select id="select_pista"></select>
+
+        <label>Auto:</label>
+        <select id="select_auto"></select>
+
+        <label>Tempo (es. 02:15.600):</label>
+        <input type="text" id="tempo" placeholder="00:00.000" required>
+
+        <label>Temperatura Asfalto (°C):</label>
+        <input type="number" id="temp_asfalto" placeholder="0">
+
+        <label>Meteo:</label>
+        <select id="meteo">
+            <option value="Sereno">Sereno</option>
+            <option value="Nuvoloso">Nuvoloso</option>
+            <option value="Pioggia Leggera">Pioggia Leggera</option>
+            <option value="Pioggia Forte">Pioggia Forte</option>
+        </select>
+
+        <button type="submit">Invia Record</button>
+    </form>
+
+    <script>
+        // CONFIGURAZIONE SUPABASE
+        const SUPABASE_URL = 'https://nsbfqtivwcqykldmgfpn.supabase.co';
+        const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5zYmZxdGl2d2NxeWtsZG1nZnBuIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc2NzMzOTIxMywiZXhwIjoyMDgyOTE1MjEzfQ.ifSHqDjodT3nyhG9GBD501atn4ypP4WMXjmXXAxvRD8';
+        const supa = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+        // Carica i dati nelle tendine all'avvio
+        async function loadOptions() {
+            const { data: piloti } = await supa.from('piloti').select('*').order('nome', { ascending: true });
+            const { data: giochi } = await supa.from('giochi').select('*');
+            const { data: piste } = await supa.from('piste').select('*').order('nome', { ascending: true });
+            const { data: auto } = await supa.from('auto').select('*').order('modello', { ascending: true });
+
+            fillSelect('select_piloti', piloti);
+            fillSelect('select_gioco', giochi);
+            fillSelect('select_pista', piste);
+            fillSelect('select_auto', auto);
+            fillSelect('filtro_gioco', giochi);
+            fillSelect('filtro_pista', piste);
+        }
+
+        function fillSelect(elementId, data) {
+               const select = document.getElementById(elementId);
+    // Se è un filtro, non cancellare l'opzione "Tutti"
+    data.forEach(item => {
+        let opt = document.createElement('option');
+        // Per i filtri usiamo il NOME, per il form usiamo l'ID
+        opt.value = elementId.startsWith('filtro') ? (item.nome || item.modello) : item.id;
+        opt.innerHTML = item.nome || item.modello;
+        select.appendChild(opt);
+
+            });
+        }
+
+        // Invio del modulo
+        document.getElementById('lapForm').onsubmit = async (e) => {
+            e.preventDefault();
+            const { error } = await supa.from('tempi').insert([{
+                pilota_id: document.getElementById('select_piloti').value,
+                gioco_id: document.getElementById('select_gioco').value,
+                pista_id: document.getElementById('select_pista').value,
+                auto_id: document.getElementById('select_auto').value,
+                tempo: document.getElementById('tempo').value,
+                temp_asfalto: document.getElementById('temp_asfalto').value, 
+                meteo: document.getElementById('meteo').value 
+            }]);
+
+            if (error) alert("Errore: " + error.message);
+            else { alert("Tempo salvato!"); location.reload(); }
+        };
+
+        loadOptions();
+
+async function caricaClassifica() {
+    const giocoScelto = document.getElementById('filtro_gioco').value;
+    const pistaScelta = document.getElementById('filtro_pista').value;
+
+    // Iniziamo la query sulla View
+    let query = supa
+        .from('classifica')
+        .select('*')
+        .order('tempo', { ascending: true });
+
+    // Se l'utente ha selezionato un gioco specifico (usiamo il nome, non l'ID, perché siamo sulla View)
+    if (giocoScelto) {
+        query = query.eq('gioco', giocoScelto);
+    }
+
+    // Se l'utente ha selezionato una pista specifica
+    if (pistaScelta) {
+        query = query.eq('pista', pistaScelta);
+    }
+
+    const { data, error } = await query;
+
+    if (error) {
+        console.error("Errore nel caricamento:", error);
+        return;
+    }
+
+    const tbody = document.getElementById('corpoClassifica');
+    tbody.innerHTML = ""; 
+
+    data.forEach(riga => {
+        const tr = document.createElement('tr');
+        tr.style.borderBottom = "1px solid #333";
+        tr.innerHTML = `
+            <td style="padding: 10px;">${riga.piloti}</td>
+            <td>${riga.gioco}</td>
+            <td>${riga.pista}</td>
+            <td>${riga.auto}</td>
+            <td style="font-family: monospace; color: #3ecf8e; font-weight: bold;">
+    ${formattaTempoSimracing(riga.tempo)}
+</td>
+            <td style="font-size: 0.8em;">${riga.meteo} (${riga.temp_asfalto}°C)</td>
+        `;
+        tbody.appendChild(tr);
+    });
+}
+
+function formattaTempoSimracing(tempoRaw) {
+    if (!tempoRaw) return "-";
+    
+    // Rimuove la parte delle ore (le prime 3 cifre "00:")
+    let tempo = tempoRaw.substring(3); 
+    
+    // Rimuove lo zero iniziale se i minuti sono minori di 10 (es. da "01:47" a "1:47")
+    if (tempo.startsWith("0")) {
+        tempo = tempo.substring(1);
+    }
+    
+    return tempo;
+}
+
+let tempoInput = document.getElementById('tempo').value;
+
+// Se l'utente dimentica le ore (es. scrive 2:15.000), le aggiungiamo noi
+if (tempoInput.length <= 6) { // Caso M:SS.m
+    tempoInput = "00:0" + tempoInput;
+} else if (tempoInput.length <= 8 && !tempoInput.startsWith("00:")) { // Caso MM:SS.m
+    tempoInput = "00:" + tempoInput;
+}
+
+// Chiama la funzione all'avvio della pagina
+caricaClassifica();
+    </script>
+<div style="background: #2a2a2a; padding: 15px; margin-top: 20px; border-radius: 8px;">
+    <h3>Filtra Classifica</h3>
+    <label>Gioco:</label>
+    <select id="filtro_gioco" onchange="caricaClassifica()">
+        <option value="">Tutti i giochi</option>
+    </select>
+
+    <label>Pista:</label>
+    <select id="filtro_pista" onchange="caricaClassifica()">
+        <option value="">Tutte le piste</option>
+    </select>
+</div>
+<hr>
+<h2>Classifica Generale</h2>
+<table id="tabellaClassifica" border="1" style="width:100%; border-collapse: collapse; background: #1e1e1e;">
+    <thead>
+        <tr style="background: #3ecf8e; color: black;">
+            <th>Pilota</th>
+            <th>Gioco</th>
+            <th>Pista</th>
+            <th>Auto</th>
+            <th>Tempo</th>
+            <th>Meteo</th>
+        </tr>
+    </thead>
+    <tbody id="corpoClassifica">
+        </tbody>
+</table>
+
+</body>
+</html>
